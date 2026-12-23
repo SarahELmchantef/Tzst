@@ -1,78 +1,48 @@
-# Tzst
+import os
+import json
+from unittest.mock import patch, MagicMock
 
-import unittest
-from unittest.mock import MagicMock, patch
+with open("local.settings.json") as f:
+    settings = json.load(f)
+    os.environ.update({
+        k: v for k, v in settings["Values"].items()
+        if isinstance(v, str)
+    })
 
-# Simulation des dépendances externes
-with patch.dict("sys.modules", {
-    "requests": MagicMock(),
-    "dotenv": MagicMock(),
-    "match_config": MagicMock(),
-}):
-    from service_now import ServiceNow
+with patch("connections.get_mongodb_client", return_value=MagicMock()):
+    from update_feeling_thumb_kpi_mongo import compute_sentiment_accuracy
 
+tests = [
+    (
+        "Human : Mon VPN ne fonctionne pas\n"
+        "AI : Redémarrez votre VPN\n"
+        "Human : Merci ça fonctionne maintenant !",
+        "Satisfaisante"
+    ),
+    (
+        "Human : Outlook ne fonctionne pas\n"
+        "AI : Redémarrez Outlook\n"
+        "Human : Ça ne marche toujours pas, ta réponse est inutile.",
+        "Non satisfaisante"
+    ),
+    (
+        "Human : Comment réinitialiser mon mot de passe ?\n"
+        "AI : Utilisez le portail de réinitialisation.",
+        "Satisfaisante"
+    ),
+    (
+        "Human : Donne-moi une recette de gâteau\n"
+        "AI : Je suis uniquement spécialisé dans le support IT.",
+        "Satisfaisante"
+    )
+]
 
-class TestSatisfaction(unittest.TestCase):
+for i, (conversation, expected) in enumerate(tests, 1):
+    sentiment, accuracy, satisfaction = compute_sentiment_accuracy(conversation)
 
-    def setUp(self):
-        self.snow = ServiceNow()
-        self.snow._make_request = MagicMock(
-            return_value={
-                "result": [{"display_value": "INC_TEST"}]
-            }
-        )
-
-    def create_ticket(self, satisfaction):
-        self.snow.create_ticket_snow_auto(
-            short_desc="Test",
-            description="Test satisfaction",
-            category="Unknown",
-            business_service="Test",
-            service_offering="Test",
-            subcategory="Test",
-            impact=2,
-            urgency=2,
-            priority=2,
-            severity=2,
-            kb="",
-            uid="TEST",
-            assignment_group="TEST",
-            resolution_note="Test resolution",
-            satisfaction=satisfaction,
-        )
-
-        return self.snow._make_request.call_args.kwargs["json"]
-
-    def test_satisfaite(self):
-        data = self.create_ticket("Satisfaisante")
-        self.assertEqual(
-            data["u_close_code"],
-            "Resolved - Fixed Without Action"
-        )
-
-    def test_non_satisfaite(self):
-        data = self.create_ticket("Non satisfaisante")
-        self.assertEqual(
-            data["u_close_code"],
-            "Not Resolved - Not Reproducible"
-        )
-
-    def test_sans_satisfaction(self):
-        data = self.create_ticket(None)
-        self.assertEqual(
-            data["u_close_code"],
-            "Resolved - Fixed Without Action"
-        )
-
-    def test_resolution_notes(self):
-        for satisfaction in ("Satisfaisante", "Non satisfaisante"):
-            data = self.create_ticket(satisfaction)
-            self.assertEqual(
-                data["u_close_notes"],
-                "Query treated by MIA Agent \n\n"
-                " Reason for this cluster : Test resolution"
-            )
-
-
-if __name__ == "__main__":
-    unittest.main()
+    print(f"\nTest {i}")
+    print("Attendu :", expected)
+    print("Obtenu :", satisfaction)
+    print("Sentiment :", sentiment)
+    print("Accuracy :", accuracy)
+    print("PASS" if satisfaction == expected else "FAIL")
